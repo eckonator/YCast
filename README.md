@@ -1,105 +1,122 @@
-<img src="https://image.ibb.co/iBY6hq/yamaha.png" width="600">
+# Yast / Ycast Server Setup (Debian)
 
-# YCast
+Dieses Projekt stellt einen einfachen HTTP/HTTPS-Server für Internetradio bereit.  
+Die Anleitung beschreibt, wie man das Script nach einem `git checkout` einrichtet, testet und als Systemd-Service beim Systemstart automatisch laufen lässt.
 
-YCast is a self hosted replacement for the vTuner internet radio service which many AVRs use.
-It emulates a vTuner backend to provide your AVR with the necessary information to play self defined categorized internet radio stations.
+---
 
-YCast is for you if:
- * You do not want to use a proprietary streaming service
- * You are sick of loading delays and/or downtimes of the vTuner service
- * You are unsure about the continuation of the vTuner service
+## 1. Nach `git checkout` vorbereiten
 
-## Supported devices
+Wechsle in das Projektverzeichnis (z. B. `/opt/yast`):
 
-Theoretically, YCast should work for **most AVRs which support vTuner**.
-
-Go ahead and test it with yours, and kindly report the result back :)
-
-### Confirmed working
-
- * Yamaha RX-Vx73 series (RX-V373, RX-V473, RX-V573, RX-V673, RX-V773)
- * Yamaha R-N500
- * Onkyo TX-NR414
- * Marantz Melody Media M-CR610
-
-### Unconfirmed/Experimental
-
- * Yamaha RX-Vx75 series (RX-V375, RX-V475, RX-V575, RX-V675, RX-V775)
- * Yamaha RX-Vx77 series (RX-V377, RX-V477, RX-V577, RX-V677, RX-V777)
- * Yamaha RX-Vx79 series (RX-V379, RX-V479, RX-V579, RX-V679, RX-V779)
- * Yamaha RX-Vx81 series (RX-V381, RX-V481, RX-V581, RX-V681, RX-V781)
- * Yamaha RX-S600D
- * Yamaha RX-S601D
- * Yamaha WX-030
- * Yamaha RX-A1060
- * Yamaha RX-V2700
- * Yamaha RX-V3800
- * Yamaha CX-A5000
-
-## Dependencies:
-Python version: `3`
-
-Python packages:
- * `PyYAML`
- 
-## Usage
-
-YCast really does not need much computing power nor bandwidth. It just serves the information to the AVR. The streaming
-itself gets handled by the AVR directly, i.e. you can run it on a low-spec RISC machine like a Raspberry Pi.
-
-1) Create your initial `stations.yml` and put it in the same directory as `ycast.py`. The config follows a basic YAML structure (see below).
-2) Create a manual entry in your DNS server (read 'Router' for most home users). `vtuner.com` should point to the machine YCast is running on. Alternatively, in case you only want to forward specific vendors, the following entries may be configured:
-
-  * Yamaha AVRs: `radioyamaha.vtuner.com` (and optionally `radioyamaha2.vtuner.com`)
-  * Onkyo AVRs: `onkyo.vtuner.com` (and optionally `onkyo2.vtuner.com`)
-  * Denon/Marantz AVRs: `denon.vtuner.com` (and optionally `denon2.vtuner.com`)
-
-3) Run `ycast.py`.
-
-### stations.yml
+```bash
+cd /opt/yast
 ```
-Category one name:
-  First awesome station name: first.awesome/station/URL
-  Second awesome station name: second.awesome/station/URL
 
-Category two name:
-  Third awesome station name: third.awesome/station/URL
-  Fourth awesome station name: fourth.awesome/station/URL
-```   
+Datei ausführbar machen:
 
-You can also have a look at the provided [example](examples/stations.yml.example) to better understand the configuration.
+```bash
+chmod +x ycast.py
+```
 
+---
 
-## Web server configuration
+## 2. Testlauf
 
-While you can simply run YCast with root permissions listening on all interfaces on port 80, this may not be desired for various reasons.
+Zum Testen kann das Script direkt gestartet werden:
 
-You can change the listen address and port (via `-l` and `-p` respectively) if you are already running a HTTP server on the target machine
-and/or want to proxy or restrict YCast access.
+```bash
+python3 ycast.py
+```
 
-It is advised to use a proper webserver (e.g. Nginx) in front of YCast if you can.
-Then, you also don't need to run YCast as root and can proxy the requests to YCast running on a higher port (>1024) listening only on `localhost`.
+Nun sollte der Server im Terminal starten und auf den Standard-Ports lauschen.  
+Beenden mit `CTRL+C`.
 
-You can redirect all traffic destined for the original request URL (e.g. `radioyamaha.vtuner.com`, `onkyo.vtuner.com`) or need to redirect the following URLs from your webserver to YCast:
- * `/setupapp`
- * `/ycast`
+---
 
-__Attention__: Do not rewrite the request transparently. YCast expects the complete URL (i.e. including `/ycast` or `/setupapp`). It also need an intact `Host` header; so if you're proxying YCast you need to pass the original header on. For Nginx, this can be accomplished with `proxy_set_header Host $host;`.
+## 3. Einrichtung als Systemd-Service
 
-In case you are using (or plan on using) Nginx to proxy requests, have a look at [this example](examples/nginx-ycast.conf.example).
-This can be used together with [this systemd service example](examples/ycast.service.example) for a fully functional deployment.
+Damit der Server automatisch beim Boot gestartet wird, legen wir eine Service-Datei an.
 
-## Firewall rules
+### 3.1 Service-Datei erstellen
 
- * The server running YCast does __not__ need internet access.
- * Your AVR needs access to the internet (i.e. to the station URLs you defined).
- * Your AVR needs to reach port `80` of the machine running YCast.
+```bash
+sudo vi /etc/systemd/system/ycast.service
+```
 
-## Caveats
+Inhalt:
 
-YCast was a quick and dirty project to lay the foundation for having a self hosted vTuner emulation.
+```ini
+[Unit]
+Description=Yast / Ycast Internet Radio Server
+After=network.target
 
-It is a barebone service at the moment. It provides your AVR with the basic info it needs to play internet radio stations. 
-Maybe this will change in the future, maybe not.
-For now just station names and URLs; no web-based management interface, no coverart, no cute kittens, no fancy stuff.
+[Service]
+ExecStart=/usr/bin/python3 /opt/yast/ycast.py
+WorkingDirectory=/opt/yast
+Restart=always
+User=www-data
+Group=www-data
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+```
+
+### 3.2 Service aktivieren und starten
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable ycast.service
+sudo systemctl start ycast.service
+```
+
+---
+
+## 4. Verwaltung & Logs
+
+- Status prüfen:
+  ```bash
+  systemctl status ycast.service
+  ```
+
+- Logs live verfolgen:
+  ```bash
+  journalctl -u ycast.service -f
+  ```
+
+- Neustart:
+  ```bash
+  sudo systemctl restart ycast.service
+  ```
+
+- Stoppen:
+  ```bash
+  sudo systemctl stop ycast.service
+  ```
+
+---
+
+## 5. SSL-Zertifikat erstellen (selbstsigniert, nur für Testzwecke)
+
+Falls noch keine Zertifikate existieren, können diese mit OpenSSL erstellt werden:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365
+```
+
+Danach liegen im Projektverzeichnis:
+- `cert.pem` (Zertifikat)
+- `key.pem` (Privater Schlüssel)
+
+Das Script nutzt diese automatisch für HTTPS (Port 443).
+
+---
+
+## 6. Hinweise
+
+- Standardmäßig lauscht der Server auf Port **80 (HTTP)** und **443 (HTTPS)**.  
+- Für produktive Umgebungen wird die Nutzung eines offiziellen Zertifikats (z. B. Let’s Encrypt) empfohlen.  
+- Falls Port 80/443 bereits von einem anderen Dienst (z. B. Apache oder Nginx) belegt ist, entweder den Dienst stoppen oder in `ycast.py` andere Ports konfigurieren.

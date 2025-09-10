@@ -3,13 +3,13 @@
 import os
 import sys
 import argparse
+import ssl
+import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import xml.etree.cElementTree as etree
-
 import yaml
 
 YCAST_LOCATION = 'ycast'
-
 stations = {}
 
 
@@ -35,12 +35,16 @@ def url_to_text(url):
 class YCastServer(BaseHTTPRequestHandler):
     def do_GET(self):
         get_stations()
-        self.address = 'http://' + self.headers['Host']
+
+        # dynamisch http oder https setzen
+        proto = "https" if isinstance(self.connection, ssl.SSLSocket) else "http"
+        self.address = proto + '://' + self.headers['Host']
+
         if 'loginXML.asp?token=0' in self.path:
             self.send_xml('<EncryptedToken>0000000000000000</EncryptedToken>')
         elif self.path == '/' \
                 or self.path == '/' + YCAST_LOCATION \
-                or self.path == '/' + YCAST_LOCATION + '/'\
+                or self.path == '/' + YCAST_LOCATION + '/' \
                 or self.path.startswith('/setupapp'):
             xml = self.create_root()
             for category in sorted(stations, key=str.lower):
@@ -86,20 +90,48 @@ class YCastServer(BaseHTTPRequestHandler):
         return item
 
 
+# ---- Argumente mit Defaults für HTTPS ----
 parser = argparse.ArgumentParser(description='vTuner API emulation')
-parser.add_argument('-l', action='store', dest='address', help='Listen address', default='0.0.0.0')
-parser.add_argument('-p', action='store', dest='port', type=int, help='Listen port', default=80)
+parser.add_argument('-l', '--listen', dest='address', help='Listen address', default='0.0.0.0')
+parser.add_argument('--http-port', type=int, help='HTTP port', default=80)
+parser.add_argument('--https-port', type=int, help='HTTPS port', default=443)
+parser.add_argument('--cert', help='Path to SSL certificate (.crt/.pem)', default='cert.pem')
+parser.add_argument('--key', help='Path to SSL private key (.key/.pem)', default='key.pem')
 arguments = parser.parse_args()
+
 get_stations()
+
+
+def run_http():
+    try:
+        http_server = HTTPServer((arguments.address, arguments.http_port), YCastServer)
+    except PermissionError:
+        print(f"ERROR: No permission for HTTP port {arguments.http_port}")
+        return
+    print(f"YCast HTTP server listening on http://{arguments.address}:{arguments.http_port}")
+    http_server.serve_forever()
+
+
+def run_https():
+    try:
+        https_server = HTTPServer((arguments.address, arguments.https_port), YCastServer)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certfile=arguments.cert, keyfile=arguments.key)
+        https_server.socket = context.wrap_socket(https_server.socket, server_side=True)
+    except FileNotFoundError:
+        print("ERROR: SSL certificate or key not found.")
+        return
+    except PermissionError:
+        print(f"ERROR: No permission for HTTPS port {arguments.https_port}")
+        return
+    print(f"YCast HTTPS server listening on https://{arguments.address}:{arguments.https_port}")
+    https_server.serve_forever()
+
+
+# ---- beide parallel starten ----
 try:
-    server = HTTPServer((arguments.address, arguments.port), YCastServer)
-except PermissionError:
-    print("ERROR: No permission to create socket. Are you trying to use ports below 1024 without elevated rights?")
-    sys.exit(1)
-print('YCast server listening on %s:%s' % (arguments.address, arguments.port))
-try:
-    server.serve_forever()
+    threading.Thread(target=run_http, daemon=True).start()
+    run_https()  # Hauptthread bleibt hier
 except KeyboardInterrupt:
-    pass
-print('YCast server shutting down')
-server.server_close()
+    print("YCast servers shutting down")
+    sys.exit(0)
